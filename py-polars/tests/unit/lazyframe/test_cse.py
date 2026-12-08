@@ -1711,6 +1711,38 @@ def test_cspe_with_pushable_filters_scan_19479(tmp_path: Path) -> None:
     assert "CACHE[id:" not in result.explain()
 
 
+def test_cspe_shared_filter_conjuncts_pushed_separately(tmp_path: Path) -> None:
+    # `m` is produced by the unnest, so only `d == 2` can reach the scan.
+    pl.DataFrame(
+        {"d": [1, 1, 2, 2], "m": ["x", "y", "x", "y"], "v": [1.0, 2.0, 3.0, 4.0]}
+    ).write_parquet(tmp_path / "df.parquet")
+    g = (
+        pl.scan_parquet(tmp_path / "df.parquet")
+        .group_by("d")
+        .agg(pl.struct("m", "v").alias("s"))
+        .explode("s")
+        .unnest("s")
+    )
+    q = pl.concat([g, g]).filter((pl.col("d") == 2) & (pl.col("m") == "x"))
+
+    plan = q.explain()
+    assert plan.count("CACHE[id:") == 2, plan
+    assert 'SELECTION: col("d") == 2' in plan, plan
+    assert_frame_equal(
+        q.collect(),
+        q.collect(optimizations=pl.QueryOptFlags.none()),
+        check_row_order=False,
+    )
+
+
+def test_cspe_shared_filter_with_fallible_conjunct() -> None:
+    g = pl.LazyFrame({"d": [1, 2], "m": ["0", "1"]}).cache()
+    f = g.filter(~(~(pl.col("d") == 2) | ~(pl.col("m").cast(pl.Int64) == 1)))
+    assert_frame_equal(
+        pl.concat([f, f]).collect(), pl.DataFrame({"d": [2, 2], "m": ["1", "1"]})
+    )
+
+
 def wide_subplan_referenced(
     tmp_path: Path, n: int, *, cross: bool = False, overlapping: bool = False
 ) -> pl.LazyFrame:
