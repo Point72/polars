@@ -19,9 +19,9 @@ pub(super) fn simplify_predicate(predicate: Node, expr_arena: &mut Arena<AExpr>)
 /// Becomes:
 /// * `filter [foo == bar]`
 /// * `filter [ham == spam]`
-pub(super) struct SplitPredicates {
-    pub(super) pushable: Vec<Node>,
-    pub(super) fallible: Option<Node>,
+pub(crate) struct SplitPredicates {
+    pub(crate) pushable: Vec<Node>,
+    pub(crate) fallible: Option<Node>,
 }
 
 impl SplitPredicates {
@@ -29,7 +29,7 @@ impl SplitPredicates {
     /// through `ExprPushdownGroup`, and bucket into `pushable` / `fallible`.
     /// Returns `None` if any conjunct classifies as `Barrier` (caller falls
     /// back to a single un-split Filter).
-    pub(super) fn new(
+    pub(crate) fn new(
         predicate: Node,
         expr_arena: &mut Arena<AExpr>,
         scratch: Option<&mut UnitVec<Node>>,

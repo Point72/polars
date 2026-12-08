@@ -14,6 +14,7 @@ use recursive::recursive;
 pub(crate) mod type_check;
 pub(crate) mod type_coercion;
 
+pub(crate) use convert_utils::SplitPredicates;
 pub use dsl_to_ir::{is_regex_projection, prepare_projection};
 pub(crate) use stack_opt::ConversionOptimizer;
 

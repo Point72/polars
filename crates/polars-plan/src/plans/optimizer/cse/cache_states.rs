@@ -16,8 +16,8 @@ use crate::plans::optimizer::ir_traversal::ir_graph_traversal;
 use crate::plans::optimizer::recursive_caches::caches_in_recursive_steps;
 use crate::plans::visitor::AexprNode;
 use crate::plans::{
-    AExpr, ExecutionHooks, ExprIR, IR, PredicatePushDown, attach_dataset_scan_statistics,
-    subplan_cost,
+    AExpr, ExecutionHooks, ExprIR, IR, PredicatePushDown, SplitPredicates,
+    attach_dataset_scan_statistics, subplan_cost,
 };
 use crate::traversal::visitor::{FnVisitors, SubtreeVisit};
 use crate::utils::aexpr_to_leaf_names_iter;
@@ -474,6 +474,7 @@ pub(crate) fn set_cache_states(
                 let parents = *v.parents.first().unwrap();
                 let node = get_filter_node(parents, lp_arena)
                     .expect("expected filter; this is an optimizer bug");
+                split_filter(node, pushdown_maintain_errors, lp_arena, expr_arena);
                 let start_lp = lp_arena.take(node);
 
                 let mut pred_pd = PredicatePushDown::new(
@@ -600,6 +601,48 @@ fn narrowed_shared_subplan(
     let lp = pred_pd.optimize(lp, lp_arena, expr_arena)?;
     lp_arena.replace(input, lp);
     Ok(input)
+}
+
+/// Splits the filter at `node` into one filter per conjunct, in place.
+///
+/// Pushdown combines the predicates it accumulated into one filter when it stops at a cache.
+/// Pushdown moves a conjunct only when it stands alone, so restarting it from that filter would
+/// keep every conjunct wherever the first one is blocked.
+fn split_filter(
+    node: Node,
+    maintain_errors: bool,
+    lp_arena: &mut Arena<IR>,
+    expr_arena: &mut Arena<AExpr>,
+) {
+    let IR::Filter { input, predicate } = lp_arena.get(node) else {
+        unreachable!()
+    };
+    let (mut input, predicate) = (*input, predicate.node());
+    // A fallible conjunct can't cross the filters split off below it, so it would stay above the
+    // cache. Keep the combined filter in that case.
+    let Some(SplitPredicates {
+        mut pushable,
+        fallible: None,
+    }) = SplitPredicates::new(predicate, expr_arena, None, maintain_errors)
+    else {
+        return;
+    };
+    let Some(top) = pushable.pop() else {
+        return;
+    };
+    for predicate in pushable {
+        input = lp_arena.add(IR::Filter {
+            input,
+            predicate: ExprIR::from_node(predicate, expr_arena),
+        });
+    }
+    lp_arena.replace(
+        node,
+        IR::Filter {
+            input,
+            predicate: ExprIR::from_node(top, expr_arena),
+        },
+    );
 }
 
 fn get_filter_predicate(parents: TwoParents, lp_arena: &Arena<IR>) -> Option<&ExprIR> {
